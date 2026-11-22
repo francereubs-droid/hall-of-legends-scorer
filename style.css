@@ -256,7 +256,7 @@ body {
 }
 
 .player-col-head {
-  min-width: 148px;
+  min-width: 156px;
   padding: 10px 8px 12px !important;
 }
 
@@ -309,8 +309,9 @@ body {
 }
 
 .stepper button {
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
+  touch-action: manipulation;
   border-radius: 8px;
   border: none;
   font-size: 16px;
@@ -329,7 +330,7 @@ body {
   width: 34px;
   text-align: center;
   font-weight: 700;
-  font-size: 14px;
+  font-size: 16px;
   font-family: inherit;
   color: var(--text);
   background: transparent;
@@ -974,3 +975,6 @@ body {
   .player-grid { grid-template-columns: 1fr; }
   .stat-tiles { grid-template-columns: 1fr; }
 }
+
+/* Stop double-tap zoom when tapping + quickly */
+button, select, input { touch-action: manipulation; }
