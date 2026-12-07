@@ -2,7 +2,7 @@
   "use strict";
 
   var CATEGORIES = [
-    { key: "military", label: "Military", color: "#e0625c" },
+    { key: "military", label: "Military", color: "#e0625c", allowNegative: true },
     { key: "treasury", label: "Treasury", color: "#f0c15c" },
     { key: "wonders", label: "Wonders", color: "#4dd0e8" },
     { key: "civilian", label: "Civilian", color: "#60a5fa" },
@@ -234,7 +234,9 @@
         td.innerHTML =
           '<span class="stepper" data-idx="' + i + '" data-key="' + cat.key + '">' +
             '<button type="button" class="minus" data-delta="-1">−</button>' +
-            '<input type="text" inputmode="numeric" pattern="[0-9]*" class="val-input" value="' + val + '">' +
+            (cat.allowNegative
+              ? '<input type="text" inputmode="text" pattern="-?[0-9]*" class="val-input" value="' + val + '">'
+              : '<input type="text" inputmode="numeric" pattern="[0-9]*" class="val-input" value="' + val + '">') +
             '<button type="button" class="plus" data-delta="1" style="background:' + cat.color + '">+</button>' +
           "</span>";
         tr.appendChild(td);
@@ -265,6 +267,10 @@
     }
   }
 
+  function allowsNegative(key) {
+    return CATEGORIES.some(function (c) { return c.key === key && c.allowNegative; });
+  }
+
   function onSheetTableClick(e) {
     var plusMinus = e.target.closest("button.plus, button.minus");
     if (plusMinus) {
@@ -274,7 +280,7 @@
       var delta = Number(plusMinus.getAttribute("data-delta"));
       var entry = state.sheet[idx];
       var next = (Number(entry.scores[key]) || 0) + delta;
-      if (next < 0) next = 0;
+      if (next < 0 && !allowsNegative(key)) next = 0;
       entry.scores[key] = next;
       stepper.querySelector(".val-input").value = next;
       renderTotalsRow();
@@ -301,7 +307,8 @@
       next = prev;
     } else {
       var parsed = parseInt(raw, 10);
-      next = Number.isFinite(parsed) ? Math.max(0, parsed) : prev;
+      if (!Number.isFinite(parsed)) next = prev;
+      else next = allowsNegative(key) ? parsed : Math.max(0, parsed);
     }
     state.sheet[idx].scores[key] = next;
     input.value = next;
