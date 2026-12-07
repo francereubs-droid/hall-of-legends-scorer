@@ -644,6 +644,91 @@
     });
   }
 
+  // ---------------- Stats helpers ----------------
+
+  function gamesByDate() {
+    return state.games.slice().sort(function (a, b) {
+      return (new Date(a.ts).getTime() || 0) - (new Date(b.ts).getTime() || 0);
+    });
+  }
+
+  function treasuryOf(e) { return Number(e.scores && e.scores.treasury) || 0; }
+
+  // Finishing places for one game: same ordering the server uses to pick the winner.
+  function rankedEntries(game) {
+    var arr = game.entries.slice().sort(function (a, b) {
+      if (b.total !== a.total) return b.total - a.total;
+      return treasuryOf(b) - treasuryOf(a);
+    });
+    // Make sure the recorded winner is always shown 1st.
+    var wi = -1;
+    arr.forEach(function (e, i) { if (wi === -1 && e.playerName === game.winnerName) wi = i; });
+    if (wi > 0) arr.unshift(arr.splice(wi, 1)[0]);
+    return arr;
+  }
+
+  function placeOf(game, name) {
+    var ranked = rankedEntries(game);
+    for (var i = 0; i < ranked.length; i++) {
+      if (ranked[i].playerName === name) return i + 1;
+    }
+    return null;
+  }
+
+  function winMargin(game) {
+    var r = rankedEntries(game);
+    return r.length > 1 ? r[0].total - r[1].total : null;
+  }
+
+  function mean(arr) {
+    if (!arr.length) return 0;
+    return arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
+  }
+
+  function signed(n, dp) {
+    var v = n.toFixed(dp === undefined ? 1 : dp);
+    if (Number(v) > 0) return "+" + v;
+    if (Number(v) < 0) return "−" + v.slice(1);
+    return v;
+  }
+
+  function ordinal(n) {
+    var s = ["th", "st", "nd", "rd"], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  function shortDate(ts) {
+    var d = new Date(ts);
+    return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function hbarRow(label, pct, color, valueText, wide, wideLabel) {
+    return '<div class="hbar-row">' +
+      '<span class="hbar-label' + (wideLabel ? " hbar-label--wide" : "") + '">' + label + "</span>" +
+      '<span class="hbar-track"><span class="hbar-fill" style="width:' + Math.max(4, Math.min(100, pct)) + "%;background:" + color + '"></span></span>' +
+      '<span class="hbar-value' + (wide ? " hbar-value--wide" : "") + '">' + valueText + "</span>" +
+    "</div>";
+  }
+
+  // Bar that grows right for positive values and left for negative ones.
+  function dbarRow(label, value, maxAbs, color) {
+    var half = maxAbs > 0 ? Math.min(50, (Math.abs(value) / maxAbs) * 50) : 0;
+    var side = value >= 0 ? "left:50%" : "right:50%";
+    var fillColor = value >= 0 ? color : "#8b81ad";
+    return '<div class="hbar-row">' +
+      '<span class="hbar-label">' + label + "</span>" +
+      '<span class="dbar-track"><span class="dbar-fill" style="' + side + ";width:" + half + "%;background:" + fillColor + '"></span></span>' +
+      '<span class="hbar-value hbar-value--wide">' + signed(value) + "</span>" +
+    "</div>";
+  }
+
+  function chartCard(title, note, inner) {
+    var card = el("div", "chart-card");
+    card.innerHTML = '<p class="chart-card__title">' + title + "</p>" +
+      (note ? '<p class="chart-card__note">' + note + "</p>" : "") + inner;
+    return card;
+  }
+
   // ---------------- Player detail ----------------
 
   function entriesForPlayer(name) {
@@ -751,13 +836,104 @@
 
     var factCard = el("div", "chart-card");
     var facts = [];
-    facts.push(factRow("🏛️", "Favorite Wonder", favoriteWonder ? escapeHtml(favoriteWonder.wonder) + " · " + favoriteWonder.plays + " play" + (favoriteWonder.plays === 1 ? "" : "s") : "—"));
+    facts.push(factRow("🏛️", "Favourite Wonder", favoriteWonder ? escapeHtml(favoriteWonder.wonder) + " · " + favoriteWonder.plays + " play" + (favoriteWonder.plays === 1 ? "" : "s") : "—"));
     facts.push(factRow("👑", "Best Wonder", bestWonder && bestWonder.wins > 0 ? escapeHtml(bestWonder.wonder) + " · " + bestWonder.wins + " win" + (bestWonder.wins === 1 ? "" : "s") : "No wins yet"));
     var streakValue = activeStreak >= 2 ? activeStreak : longestStreak;
     facts.push(factRow("🔥", activeStreak >= 2 ? "Current Win Streak" : "Longest Win Streak", streakValue + " game" + (streakValue === 1 ? "" : "s") + " in a row"));
     facts.push(factRow("⭐", "Best Game Ever", bestRow.entry.total + " points with " + escapeHtml(bestRow.entry.wonder || "—") + (bestDateStr ? " · " + bestDateStr : "")));
     factCard.innerHTML = '<p class="chart-card__title">Fun Facts</p><div class="fact-list">' + facts.join("") + "</div>";
     content.appendChild(factCard);
+
+    renderPlayerExtraStats(name, rows, content);
+  }
+
+  function renderPlayerExtraStats(name, rows, content) {
+    var orderedRows = rows.slice().sort(function (a, b) {
+      return (new Date(a.game.ts).getTime() || 0) - (new Date(b.game.ts).getTime() || 0);
+    });
+    var places = orderedRows.map(function (r) { return placeOf(r.game, name); });
+    var avgPlace = mean(places);
+    var podiums = places.filter(function (p) { return p <= 3; }).length;
+    var totals = orderedRows.map(function (r) { return r.entry.total; });
+    var overallAvg = mean(totals);
+
+    // Extra tiles go into the existing tile grid.
+    var tiles = content.querySelector(".stat-tiles");
+    tiles.appendChild(statTile("Avg. Finish", ordinal(Math.round(avgPlace)), avgPlace.toFixed(1) + " on average"));
+    tiles.appendChild(statTile("Podiums", String(podiums), Math.round((podiums / rows.length) * 100) + "% top-3 finishes"));
+
+    // Recent form: last 5 games.
+    var recent = orderedRows.slice(-5);
+    var recentTotals = recent.map(function (r) { return r.entry.total; });
+    var recentAvg = mean(recentTotals);
+    var chips = recent.map(function (r) {
+      var p = placeOf(r.game, name);
+      return '<button type="button" class="form-chip' + (p === 1 ? " form-chip--win" : "") + '" data-game-id="' + escapeHtml(r.game.id) + '">' +
+        ordinal(p) + '<span class="form-chip__score">' + r.entry.total + "</span></button>";
+    }).join("");
+    var formNote = rows.length > recent.length
+      ? "Last " + recent.length + " games average " + recentAvg.toFixed(1) + " pts (" + signed(recentAvg - overallAvg) + " vs overall)"
+      : "Oldest to newest. Tap a game to open it.";
+    var formCard = chartCard("Recent Form", formNote, '<div class="form-row">' + chips + "</div>");
+    formCard.querySelectorAll(".form-chip").forEach(function (b) {
+      b.addEventListener("click", function () { openGameDetail(b.getAttribute("data-game-id")); });
+    });
+    content.appendChild(formCard);
+
+    // Strengths: player's category average minus the whole group's.
+    var allEntries = [];
+    state.games.forEach(function (g) { g.entries.forEach(function (e) { allEntries.push(e); }); });
+    var diffs = CATEGORIES.map(function (c) {
+      var mine = mean(rows.map(function (r) { return Number(r.entry.scores[c.key]) || 0; }));
+      var group = mean(allEntries.map(function (e) { return Number(e.scores[c.key]) || 0; }));
+      return { cat: c, diff: mine - group };
+    }).sort(function (a, b) { return b.diff - a.diff; });
+    var maxAbs = Math.max.apply(null, diffs.map(function (d) { return Math.abs(d.diff); })) || 1;
+    content.appendChild(chartCard(
+      "Strengths vs the Group",
+      "Points per game above or below the group average",
+      diffs.map(function (d) { return dbarRow(d.cat.label, d.diff, maxAbs, d.cat.color); }).join("")
+    ));
+
+    // Head-to-head: finished above / below each opponent in shared games.
+    var h2h = {};
+    var lostTo = {};
+    var beat = {};
+    rows.forEach(function (r) {
+      var myPlace = placeOf(r.game, name);
+      r.game.entries.forEach(function (o) {
+        if (o.playerName === name) return;
+        var op = placeOf(r.game, o.playerName);
+        if (!h2h[o.playerName]) h2h[o.playerName] = { name: o.playerName, w: 0, l: 0 };
+        if (myPlace < op) { h2h[o.playerName].w += 1; beat[o.playerName] = (beat[o.playerName] || 0) + 1; }
+        else { h2h[o.playerName].l += 1; }
+      });
+      if (r.game.winnerName !== name) lostTo[r.game.winnerName] = (lostTo[r.game.winnerName] || 0) + 1;
+    });
+    var h2hList = Object.keys(h2h).map(function (k) { return h2h[k]; })
+      .sort(function (a, b) { return (b.w + b.l) - (a.w + a.l) || b.w - a.w; });
+    if (h2hList.length) {
+      content.appendChild(chartCard(
+        "Head-to-Head",
+        "Games where " + escapeHtml(name) + " finished above vs below each opponent",
+        h2hList.map(function (o) {
+          var pct = (o.w / (o.w + o.l)) * 100;
+          var color = pct >= 50 ? "#4ade80" : "#e0625c";
+          return hbarRow(escapeHtml(o.name), pct, color, o.w + "–" + o.l, true);
+        }).join("")
+      ));
+    }
+
+    var facts = [];
+    var nemesis = Object.keys(lostTo).sort(function (a, b) { return lostTo[b] - lostTo[a]; })[0];
+    facts.push(factRow("😈", "Nemesis", nemesis ? escapeHtml(nemesis) + " · won " + lostTo[nemesis] + " of your losses" : "Nobody has beaten you yet"));
+    var victim = Object.keys(beat).sort(function (a, b) { return beat[b] - beat[a]; })[0];
+    facts.push(factRow("🎯", "Favourite Victim", victim ? escapeHtml(victim) + " · finished above them " + beat[victim] + " time" + (beat[victim] === 1 ? "" : "s") : "—"));
+    facts.push(factRow("💪", "Signature Category", diffs[0].cat.label + " · " + signed(diffs[0].diff) + " vs group"));
+    facts.push(factRow("🩹", "Weakest Category", diffs[diffs.length - 1].cat.label + " · " + signed(diffs[diffs.length - 1].diff) + " vs group"));
+    var worstRow = orderedRows.slice().sort(function (a, b) { return a.entry.total - b.entry.total; })[0];
+    facts.push(factRow("🥶", "Lowest Score", worstRow.entry.total + " points with " + escapeHtml(worstRow.entry.wonder || "—") + (shortDate(worstRow.game.ts) ? " · " + shortDate(worstRow.game.ts) : "")));
+    content.appendChild(chartCard("Rivalries & Records", "", '<div class="fact-list">' + facts.join("") + "</div>"));
   }
 
   // ---------------- Trends ----------------
@@ -840,6 +1016,112 @@
     sparkCard.innerHTML = '<p class="chart-card__title">Winning Score Trend</p><div class="sparkline-wrap"></div>';
     sparkCard.querySelector(".sparkline-wrap").appendChild(buildSparkline(winningScores));
     content.appendChild(sparkCard);
+
+    renderTrendsExtraStats(content, allEntries);
+  }
+
+  function renderTrendsExtraStats(content, allEntries) {
+    var games = gamesByDate();
+
+    // Extra tiles.
+    var winners = games.map(function (g) { return rankedEntries(g)[0]; });
+    var margins = games.map(winMargin).filter(function (m) { return m !== null; });
+    var tiles = content.querySelector(".stat-tiles");
+    tiles.appendChild(statTile("Avg. Winning Score", mean(winners.map(function (w) { return w.total; })).toFixed(1), "points"));
+    tiles.appendChild(statTile("Avg. Win Margin", margins.length ? mean(margins).toFixed(1) : "—", "points ahead of 2nd"));
+
+    // What wins games: winners' category average minus everyone else's.
+    var losers = [];
+    games.forEach(function (g) { rankedEntries(g).slice(1).forEach(function (e) { losers.push(e); }); });
+    if (losers.length) {
+      var diffs = CATEGORIES.map(function (c) {
+        var w = mean(winners.map(function (e) { return Number(e.scores[c.key]) || 0; }));
+        var l = mean(losers.map(function (e) { return Number(e.scores[c.key]) || 0; }));
+        return { cat: c, diff: w - l };
+      }).sort(function (a, b) { return b.diff - a.diff; });
+      var maxAbs = Math.max.apply(null, diffs.map(function (d) { return Math.abs(d.diff); })) || 1;
+      content.appendChild(chartCard(
+        "What Wins Games",
+        "How many more points winners score in each category than everyone else",
+        diffs.map(function (d) { return dbarRow(d.cat.label, d.diff, maxAbs, d.cat.color); }).join("")
+      ));
+    }
+
+    // Wonder win rates.
+    var wStats = {};
+    games.forEach(function (g) {
+      var winnerName = rankedEntries(g)[0].playerName;
+      g.entries.forEach(function (e) {
+        var w = e.wonder || "—";
+        if (!wStats[w]) wStats[w] = { wonder: w, plays: 0, wins: 0 };
+        wStats[w].plays += 1;
+        if (e.playerName === winnerName) wStats[w].wins += 1;
+      });
+    });
+    var wList = Object.keys(wStats).map(function (k) { return wStats[k]; })
+      .sort(function (a, b) { return (b.wins / b.plays) - (a.wins / a.plays) || b.plays - a.plays; });
+    content.appendChild(chartCard(
+      "Wonder Win Rates",
+      "Share of plays that ended in a win",
+      wList.map(function (w) {
+        var pct = (w.wins / w.plays) * 100;
+        return hbarRow(escapeHtml(w.wonder), pct, "#4dd0e8", Math.round(pct) + "%", true, true);
+      }).join("")
+    ));
+
+    // Average score by player count.
+    var byCount = {};
+    games.forEach(function (g) {
+      var n = g.entries.length;
+      if (!byCount[n]) byCount[n] = [];
+      g.entries.forEach(function (e) { byCount[n].push(e.total); });
+    });
+    var counts = Object.keys(byCount).map(Number).sort(function (a, b) { return a - b; });
+    if (counts.length > 1) {
+      var countAvgs = counts.map(function (n) { return { n: n, avg: mean(byCount[n]), games: byCount[n].length / n }; });
+      var maxCount = Math.max.apply(null, countAvgs.map(function (c) { return c.avg; })) || 1;
+      content.appendChild(chartCard(
+        "Avg. Score by Player Count",
+        "",
+        countAvgs.map(function (c) {
+          return hbarRow(c.n + " players", (c.avg / maxCount) * 100, "#e0b25c", c.avg.toFixed(0), true);
+        }).join("")
+      ));
+    }
+
+    // Average score per game over time.
+    if (games.length > 1) {
+      var avgCard = chartCard("Average Score Trend", "Average score across the table, game by game", '<div class="sparkline-wrap"></div>');
+      avgCard.querySelector(".sparkline-wrap").appendChild(buildSparkline(games.map(function (g) {
+        return mean(g.entries.map(function (e) { return e.total; }));
+      })));
+      content.appendChild(avgCard);
+    }
+
+    // Records.
+    var facts = [];
+    var withMargin = games.filter(function (g) { return winMargin(g) !== null; });
+    if (withMargin.length) {
+      var closest = withMargin.slice().sort(function (a, b) { return winMargin(a) - winMargin(b); })[0];
+      var blowout = withMargin.slice().sort(function (a, b) { return winMargin(b) - winMargin(a); })[0];
+      var cm = winMargin(closest), bm = winMargin(blowout);
+      var cmText = cm === 0 ? " won on the treasury tiebreak" : " won by " + cm + " point" + (cm === 1 ? "" : "s");
+      facts.push(factRow("😬", "Closest Game", escapeHtml(closest.winnerName) + cmText + (shortDate(closest.ts) ? " · " + shortDate(closest.ts) : "")));
+      facts.push(factRow("💥", "Biggest Blowout", escapeHtml(blowout.winnerName) + " won by " + bm + " point" + (bm === 1 ? "" : "s") + (shortDate(blowout.ts) ? " · " + shortDate(blowout.ts) : "")));
+    }
+    var lowest = allEntries.reduce(function (m, e) { return e.total < m.total ? e : m; }, allEntries[0]);
+    facts.push(factRow("🥶", "Lowest Score", lowest.total + " · " + escapeHtml(lowest.playerName)));
+    var worstMil = allEntries.reduce(function (m, e) {
+      return (Number(e.scores.military) || 0) < (Number(m.scores.military) || 0) ? e : m;
+    }, allEntries[0]);
+    facts.push(factRow("🏳️", "Worst Military", (Number(worstMil.scores.military) || 0) + " · " + escapeHtml(worstMil.playerName)));
+    CATEGORIES.forEach(function (c) {
+      var top = allEntries.reduce(function (m, e) {
+        return (Number(e.scores[c.key]) || 0) > (Number(m.scores[c.key]) || 0) ? e : m;
+      }, allEntries[0]);
+      facts.push(factRow('<span class="cat-dot" style="background:' + c.color + '"></span>', "Top " + c.label + " Score", (Number(top.scores[c.key]) || 0) + " · " + escapeHtml(top.playerName)));
+    });
+    content.appendChild(chartCard("Records", "", '<div class="fact-list">' + facts.join("") + "</div>"));
   }
 
   function statTile(label, value, sub) {
