@@ -30,7 +30,9 @@
     selectedGameId: null,
     selectedPlayerName: null,
     playerDetailOrigin: "players",
-    pendingDeleteGameId: null
+    pendingDeleteGameId: null,
+    editingGameId: null,
+    sheetBeforeEdit: null
   };
 
   // ---------------- API ----------------
@@ -192,7 +194,8 @@
   }
 
   function wonderOptionsHtml(selected) {
-    return WONDERS.map(function (w) {
+    var list = selected && WONDERS.indexOf(selected) === -1 ? [selected].concat(WONDERS) : WONDERS;
+    return list.map(function (w) {
       return '<option value="' + escapeHtml(w) + '"' + (w === selected ? " selected" : "") + ">" + escapeHtml(w) + "</option>";
     }).join("");
   }
@@ -361,6 +364,27 @@
     var btn = $("#btn-save-game");
     btn.disabled = true;
     btn.textContent = "Saving…";
+
+    if (state.editingGameId) {
+      var editId = state.editingGameId;
+      api("/api/games?id=" + encodeURIComponent(editId), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entries: entries })
+      }).then(function (game) {
+        state.games = state.games.map(function (g) { return g.id === editId ? game : g; });
+        endEditGame();
+        toast("Game updated");
+        openGameDetail(editId);
+      }).catch(function (err) {
+        toast(err.message || "Could not update game");
+      }).finally(function () {
+        btn.disabled = false;
+        applyEditModeUi();
+      });
+      return;
+    }
+
     api("/api/games", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -374,6 +398,68 @@
       btn.disabled = false;
       btn.textContent = "Save Game";
     });
+  }
+
+  // ---------------- Editing saved games ----------------
+
+  function cloneSheet(sheet) {
+    return sheet.map(function (e) {
+      return {
+        playerId: e.playerId,
+        playerName: e.playerName,
+        wonder: e.wonder,
+        scores: Object.assign({}, e.scores)
+      };
+    });
+  }
+
+  function startEditGame(gameId) {
+    var game = state.games.filter(function (g) { return g.id === gameId; })[0];
+    if (!game) return;
+    // Keep whatever was on the sheet so it comes back after editing.
+    if (!state.editingGameId) {
+      state.sheetBeforeEdit = { sheet: cloneSheet(state.sheet), playerCount: state.playerCount };
+    }
+    state.editingGameId = gameId;
+    state.sheet = game.entries.map(function (e) {
+      var scores = {};
+      CATEGORIES.forEach(function (c) { scores[c.key] = Number(e.scores && e.scores[c.key]) || 0; });
+      return { playerId: e.playerId || null, playerName: e.playerName, wonder: e.wonder || "", scores: scores };
+    });
+    state.playerCount = Math.min(7, Math.max(2, game.entries.length));
+    applyEditModeUi();
+    renderPlayerCountPills();
+    renderSheetTable();
+    show("sheet");
+  }
+
+  function endEditGame() {
+    state.editingGameId = null;
+    var snap = state.sheetBeforeEdit;
+    state.sheetBeforeEdit = null;
+    if (snap) {
+      state.sheet = snap.sheet;
+      state.playerCount = snap.playerCount;
+    }
+    applyEditModeUi();
+    renderPlayerCountPills();
+    renderSheetTable();
+  }
+
+  function applyEditModeUi() {
+    var editing = !!state.editingGameId;
+    var subtitle = $("#sheet-subtitle");
+    if (editing) {
+      var game = state.games.filter(function (g) { return g.id === state.editingGameId; })[0];
+      var d = game ? new Date(game.ts) : null;
+      var dStr = d && !isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : "a saved game";
+      subtitle.textContent = "Editing game from " + dStr;
+    } else {
+      subtitle.textContent = "Score the table, see who's leading";
+    }
+    $("#btn-save-game").textContent = editing ? "Save Changes" : "Save Game";
+    $("#btn-cancel-edit").classList.toggle("is-hidden", !editing);
+    $("#sheet-table").classList.toggle("is-editing", editing);
   }
 
   // ---------------- Win celebration ----------------
@@ -905,6 +991,7 @@
   function deleteGame(id, origin) {
     api("/api/games?id=" + encodeURIComponent(id), { method: "DELETE" }).then(function () {
       state.games = state.games.filter(function (g) { return g.id !== id; });
+      if (state.editingGameId === id) endEditGame();
       closeConfirmModal();
       toast("Game deleted");
       if (origin === "game-detail") {
@@ -937,6 +1024,13 @@
       toast("Sheet reset");
     });
     $("#btn-save-game").addEventListener("click", saveGame);
+    $("#btn-cancel-edit").addEventListener("click", function () {
+      endEditGame();
+      toast("Edit cancelled");
+    });
+    $("#btn-edit-game-detail").addEventListener("click", function () {
+      startEditGame(state.selectedGameId);
+    });
     $("#btn-home-icon").addEventListener("click", function () { show("sheet"); });
 
     $("#btn-history").addEventListener("click", function () { show("history"); });
